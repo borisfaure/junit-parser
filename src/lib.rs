@@ -57,7 +57,7 @@ use std::io::prelude::*;
 use std::vec::Vec;
 
 /// Type the `timestamp` attributes are parsed into: `jiff::Timestamp` with the
-/// `jiff` feature enabled.
+/// `jiff` feature enabled. Timestamps without an offset are treated as UTC.
 ///
 /// When both the `chrono` and the `jiff` features are enabled, `jiff` takes
 /// precedence.
@@ -65,7 +65,7 @@ use std::vec::Vec;
 pub type TimeStamp = jiff::Timestamp;
 
 /// Type the `timestamp` attributes are parsed into: `chrono::DateTime<Utc>`
-/// with the `chrono` feature enabled.
+/// with the `chrono` feature enabled. Timestamps without an offset are treated as UTC.
 ///
 /// When both the `chrono` and the `jiff` features are enabled, `jiff` takes
 /// precedence.
@@ -1064,6 +1064,20 @@ fn try_from_attribute_value_string(value: Cow<str>) -> Result<String, Error> {
 /// Try to parse a timestamp attribute value as a [`TimeStamp`]
 fn try_from_attribute_value_timestamp(value: Cow<str>) -> Result<TimeStamp, Error> {
     let u = unescape(&value)?;
+    // Some reporters (e.g. Cypress) omit the offset. Only supply UTC
+    // for a date and time ending in seconds or fractional seconds.
+    #[cfg(any(feature = "chrono", feature = "jiff"))]
+    let u = if u.as_bytes().get(10) == Some(&b'T')
+        && u.get(19..).is_some_and(|tail| {
+            tail.is_empty()
+                || tail.strip_prefix('.').is_some_and(|frac| {
+                    !frac.is_empty() && frac.bytes().all(|b| b.is_ascii_digit())
+                })
+        }) {
+        Cow::Owned(format!("{u}Z"))
+    } else {
+        u
+    };
     #[cfg(feature = "jiff")]
     {
         Ok(u.parse::<jiff::Timestamp>()?)

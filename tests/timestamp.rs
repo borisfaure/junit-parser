@@ -82,11 +82,9 @@ fn test_timestamps_as_jiff_timestamp() {
 
     /// Build the [`Timestamp`] for the given UTC date and time
     fn utc(y: i16, m: i8, d: i8, h: i8, mi: i8, s: i8) -> Timestamp {
-        date(y, m, d)
-            .at(h, mi, s, 0)
-            .to_zoned(TimeZone::UTC)
+        TimeZone::UTC
+            .to_timestamp(date(y, m, d).at(h, mi, s, 0))
             .unwrap()
-            .timestamp()
     }
 
     let xml = r#"
@@ -150,4 +148,39 @@ fn test_invalid_timestamp() {
     let cursor = Cursor::new(xml);
     let r = junit_parser::from_reader(cursor);
     assert!(r.is_err());
+}
+
+#[test]
+fn test_reporter_timestamps() {
+    for (input, _utc) in [
+        ("2025-09-29T07:50:12.444Z", "2025-09-29T07:50:12.444Z"),
+        ("2025-09-29T07:50:12", "2025-09-29T07:50:12Z"),
+        (
+            "2025-09-29T07:50:12.344434333Z",
+            "2025-09-29T07:50:12.344434333Z",
+        ),
+        ("2025-09-29T07:50:12.123", "2025-09-29T07:50:12.123Z"),
+        ("2025-09-29T09:50:12+02:00", "2025-09-29T07:50:12Z"),
+    ] {
+        let xml = format!(r#"<testsuites timestamp="{input}"></testsuites>"#);
+        let actual = junit_parser::from_reader(Cursor::new(xml))
+            .unwrap()
+            .timestamp
+            .unwrap();
+        #[cfg(any(feature = "chrono", feature = "jiff"))]
+        assert_eq!(
+            actual,
+            _utc.parse::<junit_parser::TimeStamp>().unwrap(),
+            "{input}"
+        );
+        #[cfg(not(any(feature = "chrono", feature = "jiff")))]
+        assert_eq!(actual, input);
+    }
+}
+
+#[test]
+#[cfg(any(feature = "chrono", feature = "jiff"))]
+fn test_invalid_offsetless_time() {
+    let xml = r#"<testsuites timestamp="2025-09-29T99:99:99"></testsuites>"#;
+    assert!(junit_parser::from_reader(Cursor::new(xml)).is_err());
 }
