@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+ - Parse `timestamp` attributes without a UTC offset as UTC when the
+   `chrono` or `jiff` feature is enabled (#22).
+
+
 ## 1.7.1 -- 2026-11-23
 
  - Update jiff to 1.0
