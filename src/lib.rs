@@ -57,7 +57,7 @@ use std::io::prelude::*;
 use std::vec::Vec;
 
 /// Type the `timestamp` attributes are parsed into: `jiff::Timestamp` with the
-/// `jiff` feature enabled.
+/// `jiff` feature enabled. Timestamps without an offset are treated as UTC.
 ///
 /// When both the `chrono` and the `jiff` features are enabled, `jiff` takes
 /// precedence.
@@ -65,7 +65,7 @@ use std::vec::Vec;
 pub type TimeStamp = jiff::Timestamp;
 
 /// Type the `timestamp` attributes are parsed into: `chrono::DateTime<Utc>`
-/// with the `chrono` feature enabled.
+/// with the `chrono` feature enabled. Timestamps without an offset are treated as UTC.
 ///
 /// When both the `chrono` and the `jiff` features are enabled, `jiff` takes
 /// precedence.
@@ -1064,13 +1064,25 @@ fn try_from_attribute_value_string(value: Cow<str>) -> Result<String, Error> {
 /// Try to parse a timestamp attribute value as a [`TimeStamp`]
 fn try_from_attribute_value_timestamp(value: Cow<str>) -> Result<TimeStamp, Error> {
     let u = unescape(&value)?;
+    // Timestamp features retry failed instant parses with UTC appended. The
+    // original error is retained if the fallback also fails.
     #[cfg(feature = "jiff")]
     {
-        Ok(u.parse::<jiff::Timestamp>()?)
+        match u.parse::<jiff::Timestamp>() {
+            Ok(timestamp) => Ok(timestamp),
+            Err(error) => format!("{u}Z")
+                .parse::<jiff::Timestamp>()
+                .map_err(|_| Error::from(error)),
+        }
     }
     #[cfg(all(feature = "chrono", not(feature = "jiff")))]
     {
-        Ok(DateTime::parse_from_rfc3339(&u)?.with_timezone(&Utc))
+        match DateTime::parse_from_rfc3339(&u) {
+            Ok(timestamp) => Ok(timestamp.with_timezone(&Utc)),
+            Err(error) => DateTime::parse_from_rfc3339(&format!("{u}Z"))
+                .map(|timestamp| timestamp.with_timezone(&Utc))
+                .map_err(|_| Error::from(error)),
+        }
     }
     #[cfg(not(any(feature = "chrono", feature = "jiff")))]
     {
