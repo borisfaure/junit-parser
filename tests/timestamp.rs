@@ -206,3 +206,85 @@ fn test_invalid_offsetless_time() {
     let xml = r#"<testsuites timestamp="2025-09-29T99:99:99"></testsuites>"#;
     assert!(junit_parser::from_reader(Cursor::new(xml)).is_err());
 }
+
+#[test]
+#[cfg(any(feature = "chrono", feature = "jiff"))]
+/// Test that an invalid date is still reported as an error after normalization
+fn test_invalid_out_of_range_timestamp() {
+    let xml = r#"
+<testsuite name="suite1" timestamp="2025-09-29T99:99:99"/>
+ "#;
+    let cursor = Cursor::new(xml);
+    let r = junit_parser::from_reader(cursor);
+    assert!(r.is_err());
+}
+
+#[test]
+#[cfg(all(feature = "chrono", not(feature = "jiff")))]
+/// Test parsing timestamps emitted by common test reporters
+fn test_reporter_timestamps_as_datetime() {
+    use chrono::NaiveDate;
+
+    // Playwright, Cypress (no offset, assumed UTC), cucumber-rust
+    let cases = [
+        ("2025-09-29T07:50:12.444Z", 444_000_000),
+        ("2025-09-29T07:50:12", 0),
+        ("2025-09-29T07:50:12.344434333Z", 344_434_333),
+    ];
+    for (input, nanos) in cases {
+        let xml = format!(r#"<testsuite name="suite1" timestamp="{input}"/>"#);
+        let tss = junit_parser::from_reader(Cursor::new(xml)).unwrap();
+        let expected = NaiveDate::from_ymd_opt(2025, 9, 29)
+            .unwrap()
+            .and_hms_nano_opt(7, 50, 12, nanos)
+            .unwrap()
+            .and_utc();
+        assert_eq!(tss.suites[0].timestamp, Some(expected), "{input}");
+    }
+}
+
+#[test]
+#[cfg(feature = "jiff")]
+/// Test parsing timestamps emitted by common test reporters
+fn test_reporter_timestamps_as_jiff_timestamp() {
+    // Playwright, Cypress (no offset, assumed UTC), cucumber-rust
+    let cases = [
+        ("2025-09-29T07:50:12.444Z", "2025-09-29T07:50:12.444Z"),
+        ("2025-09-29T07:50:12", "2025-09-29T07:50:12Z"),
+        (
+            "2025-09-29T07:50:12.344434333Z",
+            "2025-09-29T07:50:12.344434333Z",
+        ),
+    ];
+    for (input, expected) in cases {
+        let xml = format!(r#"<testsuite name="suite1" timestamp="{input}"/>"#);
+        let tss = junit_parser::from_reader(Cursor::new(xml)).unwrap();
+        let expected = expected.parse::<jiff::Timestamp>().unwrap();
+        assert_eq!(tss.suites[0].timestamp, Some(expected), "{input}");
+    }
+}
+
+#[test]
+#[cfg(any(feature = "chrono", feature = "jiff"))]
+/// Test that common timestamp variations are normalized before parsing
+fn test_timestamp_normalization() {
+    fn parse(value: &str) -> junit_parser::TimeStamp {
+        let xml = format!(r#"<testsuite name="suite1" timestamp="{value}"/>"#);
+        junit_parser::from_reader(Cursor::new(xml)).unwrap().suites[0]
+            .timestamp
+            .unwrap()
+    }
+
+    let expected = parse("2025-09-29T07:50:12Z");
+    for value in [
+        "2025-09-29 07:50:12",        // space separator
+        "2025-09-29\t07:50:12",       // tab separator
+        " 2025-09-29T07:50:12 ",      // surrounding whitespace
+        "2025-09-29T07:50:12 Z",      // whitespace before the offset
+        "2025-09-29T09:50:12+0200",   // offset without colon
+        "2025-09-29T09:50:12+02",     // offset without minutes
+        "2025-09-29T09:50:12 +02:00", // whitespace before the offset
+    ] {
+        assert_eq!(parse(value), expected, "{value}");
+    }
+}
