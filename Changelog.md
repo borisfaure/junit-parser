@@ -1,14 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.7.2 -- 2026-12-29
 
  - Parse `timestamp` attributes without a UTC offset as UTC when the
-   `chrono` or `jiff` feature is enabled (#22).
+   `chrono` or `jiff` feature is enabled.
  - Normalize `timestamp` attributes before parsing with `chrono` or
    `jiff`: accept a space or tab instead of the `T` separator,
    surrounding whitespace, and colon-less or hours-only UTC offsets
-   such as `+0200` or `+02` (#22).
-
+   such as `+0200` or `+02`.
 
 ## 1.7.1 -- 2026-11-23
 
