@@ -4,6 +4,7 @@ on:
   pull_request:
   schedule:
     - cron: '33 3 * * 6'
+  workflow_dispatch:
 
 jobs:
   checks_and_builds:
