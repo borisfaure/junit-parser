@@ -57,7 +57,7 @@ use std::io::prelude::*;
 use std::vec::Vec;
 
 /// Type the `timestamp` attributes are parsed into: `jiff::Timestamp` with the
-/// `jiff` feature enabled.
+/// `jiff` feature enabled. Timestamps without an offset are treated as UTC.
 ///
 /// When both the `chrono` and the `jiff` features are enabled, `jiff` takes
 /// precedence.
@@ -65,7 +65,8 @@ use std::vec::Vec;
 pub type TimeStamp = jiff::Timestamp;
 
 /// Type the `timestamp` attributes are parsed into: `chrono::DateTime<Utc>`
-/// with the `chrono` feature enabled.
+/// with the `chrono` feature enabled. Timestamps without an offset are treated
+/// as UTC.
 ///
 /// When both the `chrono` and the `jiff` features are enabled, `jiff` takes
 /// precedence.
@@ -1061,9 +1062,72 @@ fn try_from_attribute_value_string(value: Cow<str>) -> Result<String, Error> {
     Ok(u.to_string())
 }
 
+/// Return the byte range of the UTC offset at the end of `value`, if any
+#[cfg(any(feature = "chrono", feature = "jiff"))]
+fn timestamp_offset_range(value: &str) -> Option<std::ops::Range<usize>> {
+    let (date, time) = value.split_once(|c| c == 'T' || c == 't')?;
+    let time_start = date.len() + 1;
+    // Ignore a trailing time zone annotation such as `[Europe/Paris]`
+    let time = match time.find('[') {
+        Some(end) => &time[..end],
+        None => time,
+    };
+    if time.ends_with('Z') || time.ends_with('z') {
+        return Some(time_start + time.len() - 1..time_start + time.len());
+    }
+    let sign = time.rfind(|c| c == '+' || c == '-')?;
+    let digits = time.as_bytes().get(sign + 1..)?;
+    let all_digits = |digits: &[u8]| digits.iter().all(|b| b.is_ascii_digit());
+    let valid = match digits.len() {
+        2 | 4 => all_digits(digits),
+        5 => all_digits(&digits[..2]) && digits[2] == b':' && all_digits(&digits[3..]),
+        _ => false,
+    };
+    valid.then_some(time_start + sign..time_start + time.len())
+}
+
+/// Normalize a timestamp value to the RFC 3339 format understood by both
+/// `chrono` and `jiff`
+///
+/// Some test reporters use a space instead of `T` as the date-time separator,
+/// omit the colon in the UTC offset, or omit the offset altogether (e.g.
+/// Cypress). Timestamps without an offset are assumed to be in UTC.
+#[cfg(any(feature = "chrono", feature = "jiff"))]
+fn normalize_timestamp(value: &str) -> Cow<'_, str> {
+    let value = value.trim();
+    let mut normalized = match value.find(|c: char| c.is_whitespace()) {
+        Some(index) => {
+            let (date, rest) = value.split_at(index);
+            let rest: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
+            if date.contains(|c| c == 'T' || c == 't') {
+                Cow::Owned(format!("{date}{rest}"))
+            } else {
+                Cow::Owned(format!("{date}T{rest}"))
+            }
+        }
+        None => Cow::Borrowed(value),
+    };
+
+    if let Some(range) = timestamp_offset_range(&normalized) {
+        match range.end - range.start {
+            // `+HH` or `-HH`
+            3 => normalized.to_mut().insert_str(range.end, ":00"),
+            // `+HHMM` or `-HHMM`
+            5 => normalized.to_mut().insert(range.end - 2, ':'),
+            _ => {}
+        }
+    } else if !normalized.ends_with(']') {
+        normalized.to_mut().push('Z');
+    }
+
+    normalized
+}
+
 /// Try to parse a timestamp attribute value as a [`TimeStamp`]
 fn try_from_attribute_value_timestamp(value: Cow<str>) -> Result<TimeStamp, Error> {
     let u = unescape(&value)?;
+    #[cfg(any(feature = "chrono", feature = "jiff"))]
+    let u = normalize_timestamp(&u);
     #[cfg(feature = "jiff")]
     {
         Ok(u.parse::<jiff::Timestamp>()?)
